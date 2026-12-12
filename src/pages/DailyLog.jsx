@@ -5,6 +5,7 @@ import {
   getDailyLog,
   saveDailyLog,
   computeOpeningStocksForDate,
+  recalculateFromDate,
   getSettings,
 } from '../db/database'
 import { todayStr, formatDateLong, isSchoolDay } from '../utils/calendar'
@@ -273,6 +274,9 @@ export default function DailyLog() {
         incoming:      cleanIncoming,
         end_of_day_stock: eodStock,
       })
+
+      // Hitung ulang hari-hari setelahnya jika mitra mengisi hari terlewat
+      await recalculateFromDate(date)
 
       setSavedMsg(successMessage)
       // Reload untuk tampilkan kalkulasi terbaru

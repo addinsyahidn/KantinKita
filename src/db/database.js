@@ -379,3 +379,71 @@ export async function getLastFilledStock(productId, beforeDate) {
   }
   return null
 }
+
+// ─── Recalculation chain (batch di memori, 1x upsert ke Supabase) ─────────
+
+export async function recalculateFromDate(startDate) {
+  const sb = requireSupabase()
+  const [allProducts, allLogs] = await Promise.all([
+    getAllProducts(),
+    getAllDailyLogs(),
+  ])
+
+  const productMap = Object.fromEntries(allProducts.map(p => [p.id, p]))
+  const now = new Date().toISOString()
+  const updatedLogs = []
+
+  for (let i = 0; i < allLogs.length; i++) {
+    const log = allLogs[i]
+    if (log.date < startDate || !log.end_of_day_stock) continue
+
+    const priorLogsDesc = allLogs.slice(0, i).reverse()
+    const newEod = log.end_of_day_stock.map(entry => {
+      const product = productMap[entry.product_id]
+      if (!product) return entry
+
+      const { opening_stock } = computeOpeningStockFromLogs(
+        entry.product_id,
+        product.initial_stock,
+        priorLogsDesc
+      )
+
+      const incoming_qty = (log.incoming || [])
+        .filter(item => item.product_id === entry.product_id)
+        .reduce((sum, item) => sum + Number(item.qty || 0), 0)
+
+      const sold_qty = entry.is_filled
+        ? opening_stock + incoming_qty - Number(entry.remaining_stock)
+        : null
+
+      return {
+        ...entry,
+        opening_stock,
+        incoming_qty,
+        sold_qty,
+      }
+    })
+
+    const updatedLog = {
+      ...log,
+      end_of_day_stock: newEod,
+      updated_at: now,
+    }
+    allLogs[i] = updatedLog
+    updatedLogs.push({
+      date: updatedLog.date,
+      is_school_day: updatedLog.is_school_day,
+      incoming: updatedLog.incoming,
+      end_of_day_stock: updatedLog.end_of_day_stock,
+      created_at: updatedLog.created_at || now,
+      updated_at: now,
+    })
+  }
+
+  if (updatedLogs.length > 0) {
+    const { error } = await sb
+      .from('daily_logs')
+      .upsert(updatedLogs, { onConflict: 'date' })
+    throwIfError(error, 'menghitung ulang catatan hari berikutnya')
+  }
+}
