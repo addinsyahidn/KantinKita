@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { getAllProducts, deactivateProduct } from '../db/database'
+import { getAllProducts, getAllDailyLogs, getLiveStocks, deactivateProduct } from '../db/database'
+import { getCurrentStock } from '../ai/restock'
 
 const CATEGORY_DOT = {
   'Keripik':        'bg-red-500',
@@ -13,6 +14,8 @@ const CATEGORY_DOT = {
 
 export default function Products() {
   const [products, setProducts]   = useState([])
+  const [stockMap, setStockMap]   = useState({})
+  const [missingStockTable, setMissingStockTable] = useState(false)
   const [filter, setFilter]       = useState('aktif')   // 'aktif' | 'nonaktif' | 'semua'
   const [search, setSearch]       = useState('')
   const [loading, setLoading]     = useState(true)
@@ -20,9 +23,21 @@ export default function Products() {
 
   const load = async () => {
     setLoading(true)
-    const all = await getAllProducts()
+    const [all, liveStocks] = await Promise.all([getAllProducts(), getLiveStocks()])
     all.sort((a, b) => a.name.localeCompare(b.name, 'id'))
     setProducts(all)
+
+    if (liveStocks.missingTable) {
+      setMissingStockTable(true)
+      const allLogs = await getAllDailyLogs()
+      const fallbackMap = Object.fromEntries(
+        all.map(p => [p.id, getCurrentStock(p, allLogs)])
+      )
+      setStockMap(fallbackMap)
+    } else {
+      setMissingStockTable(false)
+      setStockMap(liveStocks.map)
+    }
     setLoading(false)
   }
 
@@ -63,6 +78,14 @@ export default function Products() {
           <span>+</span> Tambah Produk
         </Link>
       </div>
+
+      {/* Peringatan jika tabel product_stocks belum dibuat di Supabase */}
+      {missingStockTable && (
+        <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg px-4 py-3 text-sm mb-5">
+          ⚠️ Tabel <code className="bg-white px-1 rounded">product_stocks</code> belum dibuat di Supabase.
+          Jalankan isi file <code className="bg-white px-1 rounded">supabase/add_product_stocks.sql</code> di SQL Editor Supabase agar stok live tersimpan di tabel khusus.
+        </div>
+      )}
 
       {/* Filter + Search */}
       <div className="flex gap-3 mb-5">
@@ -114,13 +137,13 @@ export default function Products() {
                 <th className="px-4 py-3 font-semibold text-gray-600">Kategori</th>
                 <th className="px-4 py-3 font-semibold text-gray-600 text-right">Harga Beli</th>
                 <th className="px-4 py-3 font-semibold text-gray-600 text-right">Harga Jual</th>
-                <th className="px-4 py-3 font-semibold text-gray-600 text-right">Stok Awal</th>
+                <th className="px-4 py-3 font-semibold text-gray-600 text-right">Stok Sekarang</th>
                 <th className="px-4 py-3 font-semibold text-gray-600">Status</th>
                 <th className="px-4 py-3"></th>
               </tr>
             </thead>
             <tbody>
-              {visible.map(p => (
+              {visible.map((p, i) => (
                 <tr
                   key={p.id}
                   className={`border-b border-gray-50 ${
@@ -145,7 +168,7 @@ export default function Products() {
                     {p.sell_price.toLocaleString('id-ID')}
                   </td>
                   <td className="px-4 py-3 text-right font-semibold text-gray-800">
-                    {p.initial_stock}
+                    {stockMap[p.id] ?? p.initial_stock}
                   </td>
                   <td className="px-4 py-3">
                     {p.is_active
